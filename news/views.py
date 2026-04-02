@@ -16,7 +16,7 @@ from urllib.parse import quote as urlquote
 from django.utils.translation import gettext_lazy as _
 import pytz
 from rest_framework import viewsets, permissions
-from .models import Post, Author, Category, CategorySubscription
+from .models import Post, Author, Category, CategorySubscription, PostCategory
 from .serializers import PostSerializer
 from .signals import AUTHORS_GROUP
 import logging
@@ -85,9 +85,8 @@ class NewsListView(ListView):
     paginate_by = 10
 
     def get_queryset(self):
-        # Only news, newest first
         return (
-            Post.objects.filter(post_type=Post.NEWS)
+            Post.objects.all()  # убрали filter, теперь все посты
             .order_by('-created_at')
             .only('id', 'title', 'text', 'created_at')
         )
@@ -157,7 +156,7 @@ class BecomeAuthorView(LoginRequiredMixin, FormView):
     form_class = forms.Form  # simple empty form
 
     def post(self, request, *args, **kwargs):
-        group, _ = Group.objects.get_or_create(name=AUTHORS_GROUP)
+        group, created = Group.objects.get_or_create(name=AUTHORS_GROUP)
         request.user.groups.add(group)
         # Ensure Author object exists for this user
         Author.objects.get_or_create(user=request.user)
@@ -197,8 +196,8 @@ class NewsUpdateView(AuthorPermissionRedirectMixin, PermissionRequiredMixin, Upd
     template_name = 'news/news_form.html'
     success_url = reverse_lazy('news:list')
 
-    def get_queryset(self):
-        return Post.objects.filter(post_type=Post.NEWS)
+    # def get_queryset(self):
+    #     return Post.objects.filter(post_type=Post.NEWS)
 
 
 class NewsDeleteView(DeleteView):
@@ -206,24 +205,36 @@ class NewsDeleteView(DeleteView):
     template_name = 'news/news_confirm_delete.html'
     success_url = reverse_lazy('news:list')
 
-    def get_queryset(self):
-        return Post.objects.filter(post_type=Post.NEWS)
+    # def get_queryset(self):
+    #     return Post.objects.filter(post_type=Post.NEWS)
 
 
 # CRUD for Articles
 class ArticleCreateView(AuthorPermissionRedirectMixin, PermissionRequiredMixin, CreateView):
     permission_required = 'news.add_post'
     model = Post
-    fields = ['title', 'text', 'categories']
+    fields = ['title', 'text']
     template_name = 'news/article_form.html'
     success_url = reverse_lazy('news:list')
 
+    def get_form(self, form_class=None):
+        form = super().get_form(form_class)
+        form.fields['categories'] = forms.ModelMultipleChoiceField(
+            queryset=Category.objects.all(),
+            required=False,
+            label=_('Категории')
+        )
+        return form
+
     def form_valid(self, form):
-        # Assign current user as author (create Author profile if missing)
         author, _ = Author.objects.get_or_create(user=self.request.user)
         form.instance.author = author
         form.instance.post_type = Post.ARTICLE
-        return super().form_valid(form)
+        response = super().form_valid(form)
+        categories = form.cleaned_data.get('categories', [])
+        for category in categories:
+            PostCategory.objects.get_or_create(post=self.object, category=category)
+        return response
 
 
 class ArticleUpdateView(PermissionRequiredMixin, UpdateView):
@@ -233,8 +244,8 @@ class ArticleUpdateView(PermissionRequiredMixin, UpdateView):
     template_name = 'news/article_form.html'
     success_url = reverse_lazy('news:list')
 
-    def get_queryset(self):
-        return Post.objects.filter(post_type=Post.ARTICLE)
+    # def get_queryset(self):
+    #     return Post.objects.filter(post_type=Post.ARTICLE)
 
 
 class ArticleDeleteView(DeleteView):
@@ -242,8 +253,8 @@ class ArticleDeleteView(DeleteView):
     template_name = 'news/article_confirm_delete.html'
     success_url = reverse_lazy('news:list')
 
-    def get_queryset(self):
-        return Post.objects.filter(post_type=Post.ARTICLE)
+    # def get_queryset(self):
+    #     return Post.objects.filter(post_type=Post.ARTICLE)
 
 
 class SetTimezoneView(View):
